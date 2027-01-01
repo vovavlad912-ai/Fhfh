@@ -1,0 +1,1958 @@
+name: Build keyboard APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Файлы - манифест и ресурсы
+        run: |
+          mkdir -p kb/app
+          cat > kb/app/AndroidManifest.xml <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.kruglaya.keyboard">
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <queries>
+                  <intent><action android:name="android.speech.RecognitionService" /></intent>
+                  <intent><action android:name="android.service.textservice.SpellCheckerService" /></intent>
+              </queries>
+              <application android:label="@string/app_name" android:icon="@drawable/ic_launcher" android:allowBackup="false">
+                  <activity android:name=".SetupActivity" android:exported="true"
+                      android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".KeyboardService" android:label="@string/app_name"
+                      android:permission="android.permission.BIND_INPUT_METHOD" android:exported="true">
+                      <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
+                      <meta-data android:name="android.view.im" android:resource="@xml/method" />
+                  </service>
+              </application>
+          </manifest>
+          END_OF_FILE
+          mkdir -p kb/app/res/values
+          cat > kb/app/res/values/strings.xml <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Круглая клавиатура</string>
+          </resources>
+          END_OF_FILE
+          mkdir -p kb/app/res/xml
+          cat > kb/app/res/xml/method.xml <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <input-method xmlns:android="http://schemas.android.com/apk/res/android"
+              android:settingsActivity="ru.kruglaya.keyboard.SetupActivity">
+              <subtype android:imeSubtypeLocale="ru_RU" android:imeSubtypeMode="keyboard" />
+          </input-method>
+          END_OF_FILE
+          mkdir -p kb/app/res/drawable
+          cat > kb/app/res/drawable/ic_launcher.xml <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+              <path android:fillColor="#6750A4" android:pathData="M24,2a22,22 0 1,0 0,44a22,22 0 1,0 0,-44z" />
+              <path android:fillColor="#FFFFFF" android:pathData="M14,14a4,4 0 1,0 0.1,0zM24,14a4,4 0 1,0 0.1,0zM34,14a4,4 0 1,0 0.1,0zM14,23a4,4 0 1,0 0.1,0zM24,23a4,4 0 1,0 0.1,0zM34,23a4,4 0 1,0 0.1,0zM16,33h16a3,3 0 0,1 0,6h-16a3,3 0 0,1 0,-6z" />
+          </vector>
+          END_OF_FILE
+      - name: Код - SVG значки кнопок
+        run: |
+          mkdir -p kb/app/res/drawable
+          icon() {
+            printf '%s\n' \
+              '<vector xmlns:android="http://schemas.android.com/apk/res/android"' \
+              '    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">' \
+              "    <path android:pathData=\"$2\" android:fillColor=\"$3\"" \
+              '        android:strokeColor="#FFFFFF" android:strokeWidth="2"' \
+              '        android:strokeLineCap="round" android:strokeLineJoin="round" />' \
+              '</vector>' > "kb/app/res/drawable/ic_$1.xml"
+          }
+          icon settings "M4,6h9M17,6h3M4,12h3M11,12h9M4,18h11M19,18h1M15,4v4M9,10v4M17,16v4" "#00000000"
+          icon globe "M12,3a9,9 0 1,0 0.01,0zM3,12h18M12,3c3,3 3,15 0,18M12,3c-3,3 -3,15 0,18" "#00000000"
+          icon clipboard "M9,5H6v16h12V5h-3M9,3h6v4H9zM9,12h6M9,16h6" "#00000000"
+          icon emoji "M12,3a9,9 0 1,0 0.01,0zM8,14c2,3 6,3 8,0M9,9v1M15,9v1" "#00000000"
+          icon mic "M9,6a3,3 0 0,1 6,0v5a3,3 0 0,1 -6,0zM5,11a7,7 0 0,0 14,0M12,18v3" "#00000000"
+          icon stop "M7,7h10v10H7z" "#FFFFFF"
+          icon size_up "M3,19l6,-14l6,14M5.5,14h7M18,6v6M15,9h6" "#00000000"
+          icon size_down "M3,19l6,-14l6,14M5.5,14h7M15,9h6" "#00000000"
+          icon send "M4,4l17,8l-17,8l3,-8zM7,12h8" "#00000000"
+          icon shift "M12,4l8,8h-4v7H8v-7H4z" "#00000000"
+          icon caps "M12,3l8,8h-4v5H8v-5H4zM8,20h8" "#00000000"
+          icon delete "M9,5h12v14H9l-6,-7zM12,9l6,6M18,9l-6,6" "#00000000"
+          icon enter "M19,5v9H5M9,10l-4,4l4,4" "#00000000"
+          icon symbols "M9,4L7,20M17,4l-2,16M4,9h16M4,15h16" "#00000000"
+          icon keyboard "M3,6h18v12H3zM7,10h0.1M10.5,10h0.1M14,10h0.1M17,10h0.1M8,14h8" "#00000000"
+          icon space "M4,10v4h16v-4" "#00000000"
+          icon close "M6,6l12,12M18,6L6,18" "#00000000"
+          icon recent "M12,3a9,9 0 1,0 0.01,0zM12,7v5l4,2" "#00000000"
+      - name: Код - Theme
+        run: |
+          mkdir -p kb/app/java/ru/kruglaya/keyboard
+          cat > kb/app/java/ru/kruglaya/keyboard/Theme.java <<'END_OF_FILE'
+          package ru.kruglaya.keyboard;
+
+          import android.content.Context;
+          import android.content.res.ColorStateList;
+          import android.content.res.Configuration;
+          import android.graphics.drawable.Drawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.graphics.drawable.RippleDrawable;
+          import android.os.Build;
+
+          /** Цвета в стиле Material 3. На Android 12+ берутся из обоев телефона. */
+          final class Theme {
+              final int bg, key, func, accent, onAccent, text;
+
+              Theme(Context c) {
+                  boolean dark = (c.getResources().getConfiguration().uiMode
+                          & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+                  if (Build.VERSION.SDK_INT >= 31) {
+                      bg = c.getColor(dark ? android.R.color.system_neutral1_900 : android.R.color.system_neutral1_50);
+                      key = c.getColor(dark ? android.R.color.system_neutral1_800 : android.R.color.system_neutral1_10);
+                      func = c.getColor(dark ? android.R.color.system_accent2_700 : android.R.color.system_accent2_100);
+                      accent = c.getColor(dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
+                      onAccent = c.getColor(dark ? android.R.color.system_accent1_800 : android.R.color.system_accent1_0);
+                      text = c.getColor(dark ? android.R.color.system_neutral1_50 : android.R.color.system_neutral1_900);
+                  } else {
+                      bg = dark ? 0xFF1D1B20 : 0xFFF3EDF7;
+                      key = dark ? 0xFF36343B : 0xFFFFFFFF;
+                      func = dark ? 0xFF4A4458 : 0xFFE8DEF8;
+                      accent = dark ? 0xFFD0BCFF : 0xFF6750A4;
+                      onAccent = dark ? 0xFF381E72 : 0xFFFFFFFF;
+                      text = dark ? 0xFFE6E0E9 : 0xFF1D1B20;
+                  }
+              }
+
+              /** Круглый (или «таблетка») фон с эффектом нажатия. */
+              Drawable round(int color) {
+                  GradientDrawable shape = new GradientDrawable();
+                  shape.setColor(color);
+                  shape.setCornerRadius(1000f);
+                  return new RippleDrawable(ColorStateList.valueOf(0x40888888), shape, null);
+              }
+          }
+          END_OF_FILE
+      - name: Код - Languages
+        run: |
+          mkdir -p kb/app/java/ru/kruglaya/keyboard
+          cat > kb/app/java/ru/kruglaya/keyboard/Languages.java <<'END_OF_FILE'
+          package ru.kruglaya.keyboard;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+
+          /** Раскладки и дополнительные буквы по долгому нажатию. */
+          final class Languages {
+              static final class Lang {
+                  final String tag, name;
+                  final String[] rows;
+                  final String[] shiftRows;
+
+                  Lang(String tag, String name, String[] shiftRows, String... rows) {
+                      this.tag = tag;
+                      this.name = name;
+                      this.rows = rows;
+                      this.shiftRows = shiftRows;
+                  }
+
+                  Locale locale() {
+                      return Locale.forLanguageTag(tag);
+                  }
+
+                  /** Есть ли у письменности заглавные буквы. */
+                  boolean hasCase() {
+                      char c = rows[rows.length - 1].charAt(0);
+                      return Character.isLowerCase(c) && !(c >= 0x10D0 && c <= 0x10FF);
+                  }
+              }
+
+              static final List<Lang> ALL = new ArrayList<>();
+
+              private static void add(String tag, String name, String... rows) {
+                  ALL.add(new Lang(tag, name, null, rows));
+              }
+
+              private static final String Q1 = "qwertyuiop", Q2 = "asdfghjkl", Q3 = "zxcvbnm";
+              private static final String R1 = "йцукенгшщзх", R2 = "фывапролджэ", R3 = "ячсмитьбю";
+
+              static {
+                  add("ru-RU", "Русский", R1, R2, R3);
+                  add("en-US", "English", Q1, Q2, Q3);
+                  add("uk-UA", "Українська", "йцукенгшщзхї", "фівапролджє", R3);
+                  add("be-BY", "Беларуская", "йцукенгшўзх", R2, "ячсмітьбю");
+                  add("kk-KZ", "Қазақша", "әіңғүұқөһ", R1, R2, R3);
+                  add("ky-KG", "Кыргызча", "ңөү", R1, R2, R3);
+                  add("tg-TJ", "Тоҷикӣ", "ғӣқӯҳҷ", R1, R2, R3);
+                  add("tt-RU", "Татарча", "әөүҗңһ", R1, R2, R3);
+                  add("ba-RU", "Башҡортса", "әөүңҙҫҡғһ", R1, R2, R3);
+                  add("mn-MN", "Монгол", "өү", R1, R2, R3);
+                  add("bg-BG", "Български", "явертъуиопшщ", "асдфгхйклчю", "зьцжбнм");
+                  add("sr-RS", "Српски", "љњертзуиопш", "асдфгхјклчћ", "џцвбнмђж");
+                  add("mk-MK", "Македонски", "љњертѕуиопш", "асдфгхјклчќ", "зџцвбнмѓж");
+                  add("uz-UZ", "Oʻzbekcha", Q1, "asdfghjklʻ", Q3);
+                  add("az-AZ", "Azərbaycanca", "qüertyuiopöğ", "asdfghjklıə", "zxcvbnmçş");
+                  add("tr-TR", "Türkçe", "qwertyuıopğü", "asdfghjklşi", "zxcvbnmöç");
+                  add("tk-TM", "Türkmençe", "äwertyuiopňö", "asdfghjklşý", "züçjbnmž");
+                  add("de-DE", "Deutsch", "qwertzuiopü", "asdfghjklöä", "yxcvbnm");
+                  add("fr-FR", "Français", "azertyuiop", "qsdfghjklm", "wxcvbn'");
+                  add("es-ES", "Español", Q1, "asdfghjklñ", Q3);
+                  add("it-IT", "Italiano", Q1, Q2, Q3);
+                  add("pt-PT", "Português", Q1, "asdfghjklç", Q3);
+                  add("ca-ES", "Català", Q1, "asdfghjklç", Q3);
+                  add("nl-NL", "Nederlands", Q1, Q2, Q3);
+                  add("pl-PL", "Polski", Q1, Q2, Q3);
+                  add("cs-CZ", "Čeština", "qwertzuiop", Q2, "yxcvbnm");
+                  add("sk-SK", "Slovenčina", "qwertzuiop", Q2, "yxcvbnm");
+                  add("sl-SI", "Slovenščina", "qwertzuiopš", "asdfghjklčž", "yxcvbnm");
+                  add("hr-HR", "Hrvatski", "qwertzuiopšđ", "asdfghjklčćž", "yxcvbnm");
+                  add("hu-HU", "Magyar", "qwertzuiopőú", "asdfghjkléáű", "íyxcvbnmöüó");
+                  add("ro-RO", "Română", "qwertyuiopăî", "asdfghjklșț", "zxcvbnmâ");
+                  add("sq-AL", "Shqip", "qwertzuiopç", "asdfghjklë", "yxcvbnm");
+                  add("sv-SE", "Svenska", "qwertyuiopå", "asdfghjklöä", Q3);
+                  add("nb-NO", "Norsk", "qwertyuiopå", "asdfghjkløæ", Q3);
+                  add("da-DK", "Dansk", "qwertyuiopå", "asdfghjklæø", Q3);
+                  add("fi-FI", "Suomi", "qwertyuiopå", "asdfghjklöä", Q3);
+                  add("et-EE", "Eesti", "qwertyuiopüõ", "asdfghjklöä", Q3);
+                  add("lv-LV", "Latviešu", Q1, Q2, Q3);
+                  add("lt-LT", "Lietuvių", "ąčęėįšųūž", Q1, Q2, Q3);
+                  add("is-IS", "Íslenska", "qwertyuiopð", "asdfghjklæ", "zxcvbnmþ");
+                  add("id-ID", "Indonesia", Q1, Q2, Q3);
+                  add("ms-MY", "Melayu", Q1, Q2, Q3);
+                  add("sw-KE", "Kiswahili", Q1, Q2, Q3);
+                  add("fil-PH", "Filipino", Q1, "asdfghjklñ", Q3);
+                  add("vi-VN", "Tiếng Việt", "ăâđêôơư\u0301\u0300\u0309\u0303\u0323", Q1, Q2, Q3);
+                  add("el-GR", "Ελληνικά", "ςερτυθιοπ", "ασδφγηξκλ", "ζχψωβνμ");
+                  add("hy-AM", "Հայերեն", "էրթփխծշժճձջչ", "քոեռտըւիօպ", "ասդֆգհյկլ", "զղցվբնմ");
+                  add("ka-GE", "ქართული", "ქწერტყუიოპ", "ასდფგჰჯკლ", "ზხცვბნმ");
+                  add("he-IL", "עברית", "קראטוןםפ", "שדגכעיחלךף", "זסבהנמצתץ");
+                  add("ar-SA", "العربية", "ضصثقفغعهخحج", "شسيبلاتنمكط", "ئءؤرىةوزظدذ");
+                  add("fa-IR", "فارسی", "ضصثقفغعهخحجچ", "شسیبلاتنمکگ", "ظطزرذدپوژ");
+                  add("ur-PK", "اردو", "قوعرتےءیہپ", "اسدفگھجکلش", "زخچطبنمڈٹ");
+                  ALL.add(new Lang("hi-IN", "हिन्दी",
+                          new String[] {"औऐआईऊभङघधझढ", "ओएअइउफऱखथछठ", "ँणञऴळशषऋ़"},
+                          "ौैाीूबहगदजड", "ोे्िुपरकतचट", "ंमनवलसयृ"));
+              }
+
+              static Lang find(String tag) {
+                  for (Lang l : ALL) {
+                      if (l.tag.equals(tag)) return l;
+                  }
+                  return ALL.get(0);
+              }
+
+              /** Символы по долгому нажатию. */
+              static String alternatives(char c) {
+                  switch (c) {
+                      case 'a': return "àáâäãåāăąæ";
+                      case 'c': return "çćč";
+                      case 'd': return "ďđð";
+                      case 'e': return "èéêëēėęěə";
+                      case 'g': return "ğģ";
+                      case 'i': return "ìíîïīįı";
+                      case 'k': return "ķ";
+                      case 'l': return "łľļĺ";
+                      case 'n': return "ñńňņ";
+                      case 'o': return "òóôöõøōőœơ";
+                      case 'r': return "řŕ";
+                      case 's': return "ßśšşș";
+                      case 't': return "ťţțþ";
+                      case 'u': return "ùúûüūůűųư";
+                      case 'y': return "ýÿ";
+                      case 'z': return "źżž";
+                      case 'е': return "ё";
+                      case 'ь': return "ъ";
+                      case 'г': return "ґғ";
+                      case 'у': return "ўүұӯ";
+                      case 'к': return "қҡ";
+                      case 'н': return "ңҳ";
+                      case 'х': return "ҳһ";
+                      case 'α': return "ά";
+                      case 'ε': return "έ";
+                      case 'η': return "ή";
+                      case 'ι': return "ίϊΐ";
+                      case 'ο': return "ό";
+                      case 'υ': return "ύϋΰ";
+                      case 'ω': return "ώ";
+                      case 'წ': return "ჭ";
+                      case 'რ': return "ღ";
+                      case 'ტ': return "თ";
+                      case 'ს': return "შ";
+                      case 'ჯ': return "ჟ";
+                      case 'ზ': return "ძ";
+                      case 'ც': return "ჩ";
+                      case 'ե': return "և";
+                      case 'ا': return "أإآ";
+                      case '1': return "¹½⅓¼";
+                      case '2': return "²⅔";
+                      case '3': return "³¾";
+                      case '4': return "⁴";
+                      case '0': return "⁰°∅";
+                      case '.': return ",?!:;…-—\"'()@";
+                      case ',': return ";:«»\"'";
+                      default: return "";
+                  }
+              }
+          }
+          END_OF_FILE
+      - name: Код - KeyboardView
+        run: |
+          mkdir -p kb/app/java/ru/kruglaya/keyboard
+          cat > kb/app/java/ru/kruglaya/keyboard/KeyboardView.java <<'END_OF_FILE'
+          package ru.kruglaya.keyboard;
+
+          import android.content.Context;
+          import android.content.res.Configuration;
+          import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.graphics.RectF;
+          import android.graphics.drawable.Drawable;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.util.SparseArray;
+          import android.view.HapticFeedbackConstants;
+          import android.view.MotionEvent;
+          import android.view.View;
+
+          import java.util.ArrayList;
+          import java.util.List;
+
+          /** Рисует круглые клавиши и обрабатывает нажатия. */
+          final class KeyboardView extends View {
+              static final int CHAR = 0, SHIFT = 1, DELETE = 2, SPACE = 3, ENTER = 4, SYMBOLS = 5;
+
+              static final class Key {
+                  final int type;
+                  final String label;
+                  final float weight;
+                  int icon; // векторный значок вместо текста
+                  final RectF cell = new RectF();
+
+                  Key(int type, String label, float weight) {
+                      this.type = type;
+                      this.label = label;
+                      this.weight = weight;
+                  }
+
+                  Key(int type, int icon, float weight) {
+                      this(type, "", weight);
+                      this.icon = icon;
+                  }
+              }
+
+              interface Listener {
+                  void onKey(Key key);
+                  void onAlternatives(String chars);
+              }
+
+              private static final class Press {
+                  Key key;
+                  boolean done;
+                  Runnable timer;
+              }
+
+              private final Listener listener;
+              private final Theme theme;
+              private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private final SparseArray<Press> presses = new SparseArray<>();
+              private final List<List<Key>> rows = new ArrayList<>();
+              private boolean big;
+              private int shiftState;
+
+              KeyboardView(Context context, Theme theme, Listener listener) {
+                  super(context);
+                  this.theme = theme;
+                  this.listener = listener;
+              }
+
+              void setRows(List<List<Key>> newRows, boolean bigKeys, int shift) {
+                  rows.clear();
+                  rows.addAll(newRows);
+                  big = bigKeys;
+                  shiftState = shift;
+                  requestLayout();
+                  layoutKeys(getWidth());
+                  invalidate();
+              }
+
+              private float dp(float value) {
+                  return value * getResources().getDisplayMetrics().density;
+              }
+
+              private float rowHeight() {
+                  boolean land = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+                  float height = land ? (big ? 40 : 32) : (big ? 60 : 47);
+                  if (rows.size() > 5) height -= land ? 3 : 4;
+                  return dp(height);
+              }
+
+              int desiredHeight() {
+                  return Math.round(rows.size() * rowHeight() + dp(6));
+              }
+
+              @Override
+              protected void onMeasure(int widthSpec, int heightSpec) {
+                  setMeasuredDimension(MeasureSpec.getSize(widthSpec), desiredHeight());
+              }
+
+              @Override
+              protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+                  layoutKeys(w);
+              }
+
+              private void layoutKeys(int width) {
+                  float y = dp(3);
+                  float h = rowHeight();
+                  for (List<Key> row : rows) {
+                      float total = 0;
+                      for (Key k : row) total += k.weight;
+                      float unit = width / Math.max(10f, total);
+                      float x = (width - total * unit) / 2f;
+                      for (Key k : row) {
+                          k.cell.set(x, y, x + k.weight * unit, y + h);
+                          x += k.weight * unit;
+                      }
+                      y += h;
+                  }
+              }
+
+              @Override
+              protected void onDraw(Canvas canvas) {
+                  RectF r = new RectF();
+                  for (List<Key> row : rows) {
+                      for (Key k : row) {
+                          boolean pressed = isPressed(k);
+                          boolean active = k.type == ENTER || (k.type == SHIFT && shiftState > 0);
+                          int color = active ? theme.accent : k.type == CHAR || k.type == SPACE ? theme.key : theme.func;
+                          if (pressed) color = theme.accent;
+                          paint.setColor(color);
+
+                          float gap = dp(2);
+                          float w = k.cell.width() - gap * 2;
+                          float h = k.cell.height() - gap * 2;
+                          if (k.weight > 1.2f) {
+                              // широкие клавиши — «таблетки»
+                              h = Math.min(h, dp(big ? 52 : 42));
+                          } else if (big) {
+                              // крупный режим — вытянутые овалы
+                              w = Math.min(w, h);
+                          } else {
+                              w = h = Math.min(w, h);
+                          }
+                          r.set(k.cell.centerX() - w / 2, k.cell.centerY() - h / 2,
+                                  k.cell.centerX() + w / 2, k.cell.centerY() + h / 2);
+                          float radius = Math.min(w, h) / 2;
+                          canvas.drawRoundRect(r, radius, radius, paint);
+
+                          int ink = active || pressed ? theme.onAccent : theme.text;
+                          if (k.icon != 0) {
+                              Drawable d = getContext().getDrawable(k.icon).mutate();
+                              int half = Math.round(dp(big ? 14 : 11));
+                              int cx = Math.round(r.centerX()), cy = Math.round(r.centerY());
+                              d.setBounds(cx - half, cy - half, cx + half, cy + half);
+                              d.setTint(ink);
+                              d.draw(canvas);
+                              continue;
+                          }
+                          paint.setColor(ink);
+                          paint.setTextAlign(Paint.Align.CENTER);
+                          float size = k.type == SPACE || k.label.length() > 2 ? (big ? 17 : 14) : (big ? 29 : 20);
+                          paint.setTextSize(dp(size));
+                          float max = k.cell.width() - dp(4);
+                          float measured = paint.measureText(k.label);
+                          if (measured > max) paint.setTextSize(dp(size) * max / measured);
+                          canvas.drawText(k.label, r.centerX(),
+                                  r.centerY() - (paint.ascent() + paint.descent()) / 2, paint);
+                      }
+                  }
+              }
+
+              private boolean isPressed(Key k) {
+                  for (int i = 0; i < presses.size(); i++) {
+                      if (presses.valueAt(i).key == k) return true;
+                  }
+                  return false;
+              }
+
+              private Key findKey(float x, float y) {
+                  if (rows.isEmpty()) return null;
+                  int index = (int) ((y - dp(3)) / rowHeight());
+                  List<Key> row = rows.get(Math.max(0, Math.min(rows.size() - 1, index)));
+                  for (Key k : row) {
+                      if (x < k.cell.right) return k;
+                  }
+                  return row.get(row.size() - 1);
+              }
+
+              @Override
+              public boolean onTouchEvent(MotionEvent e) {
+                  int action = e.getActionMasked();
+                  int i = e.getActionIndex();
+                  int id = e.getPointerId(i);
+                  if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                      // При быстрой печати сначала вводим уже нажатую букву
+                      for (int n = 0; n < presses.size(); n++) finish(presses.valueAt(n));
+                      Key key = findKey(e.getX(i), e.getY(i));
+                      if (key != null) start(id, key);
+                  } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+                      Press p = presses.get(id);
+                      if (p != null) {
+                          finish(p);
+                          presses.remove(id);
+                      }
+                  } else if (action == MotionEvent.ACTION_CANCEL) {
+                      cancelAll();
+                  }
+                  invalidate();
+                  return true;
+              }
+
+              private void start(int id, final Key key) {
+                  final Press p = new Press();
+                  p.key = key;
+                  presses.put(id, p);
+                  performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                  if (key.type == DELETE) {
+                      p.done = true;
+                      listener.onKey(key);
+                      p.timer = new Runnable() {
+                          @Override
+                          public void run() {
+                              listener.onKey(key);
+                              handler.postDelayed(this, 55);
+                          }
+                      };
+                      handler.postDelayed(p.timer, 400);
+                  } else if (key.type == CHAR) {
+                      final String alt = Languages.alternatives(Character.toLowerCase(key.label.charAt(0)));
+                      if (!alt.isEmpty()) {
+                          p.timer = () -> {
+                              p.done = true;
+                              listener.onAlternatives(key.label + alt);
+                          };
+                          handler.postDelayed(p.timer, 350);
+                      }
+                  }
+              }
+
+              private void finish(Press p) {
+                  if (p.timer != null) handler.removeCallbacks(p.timer);
+                  if (!p.done) {
+                      p.done = true;
+                      listener.onKey(p.key);
+                  }
+              }
+
+              void cancelAll() {
+                  for (int i = 0; i < presses.size(); i++) {
+                      Press p = presses.valueAt(i);
+                      if (p.timer != null) handler.removeCallbacks(p.timer);
+                      p.done = true;
+                  }
+                  presses.clear();
+              }
+          }
+          END_OF_FILE
+      - name: Код - ClipStore
+        run: |
+          mkdir -p kb/app/java/ru/kruglaya/keyboard
+          cat > kb/app/java/ru/kruglaya/keyboard/ClipStore.java <<'END_OF_FILE'
+          package ru.kruglaya.keyboard;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+
+          import org.json.JSONArray;
+          import org.json.JSONException;
+          import org.json.JSONObject;
+
+          import java.util.ArrayList;
+          import java.util.List;
+
+          /** История буфера обмена: хранится только на телефоне и только 3 дня. */
+          final class ClipStore {
+              private static final long LIFETIME = 3L * 24 * 60 * 60 * 1000;
+              private static final int LIMIT = 100;
+
+              static final class Item {
+                  final String text;
+                  final long time;
+
+                  Item(String text, long time) {
+                      this.text = text;
+                      this.time = time;
+                  }
+              }
+
+              private final SharedPreferences prefs;
+
+              ClipStore(Context context) {
+                  prefs = context.getSharedPreferences("clips", Context.MODE_PRIVATE);
+              }
+
+              List<Item> load() {
+                  List<Item> items = new ArrayList<>();
+                  boolean expired = false;
+                  try {
+                      JSONArray array = new JSONArray(prefs.getString("items", "[]"));
+                      long now = System.currentTimeMillis();
+                      for (int i = 0; i < array.length(); i++) {
+                          JSONObject o = array.getJSONObject(i);
+                          long time = o.getLong("time");
+                          if (now - time < LIFETIME) items.add(new Item(o.getString("text"), time));
+                          else expired = true;
+                      }
+                  } catch (JSONException e) {
+                      expired = true;
+                  }
+                  if (expired) save(items);
+                  return items;
+              }
+
+              private void save(List<Item> items) {
+                  JSONArray array = new JSONArray();
+                  try {
+                      for (Item item : items) {
+                          array.put(new JSONObject().put("text", item.text).put("time", item.time));
+                      }
+                  } catch (JSONException ignored) {
+                      return;
+                  }
+                  prefs.edit().putString("items", array.toString()).apply();
+              }
+
+              /** fresh = true, когда текст скопирован только что. */
+              void add(String text, boolean fresh) {
+                  if (text.trim().isEmpty() || text.length() > 5000) return;
+                  String mark = text.length() + ":" + text.hashCode();
+                  // Уже виденный текст не продлеваем и не возвращаем после удаления
+                  if (!fresh && mark.equals(prefs.getString("seen", ""))) return;
+                  prefs.edit().putString("seen", mark).apply();
+                  List<Item> items = load();
+                  remove(items, text);
+                  items.add(0, new Item(text, System.currentTimeMillis()));
+                  while (items.size() > LIMIT) items.remove(items.size() - 1);
+                  save(items);
+              }
+
+              void delete(String text) {
+                  List<Item> items = load();
+                  remove(items, text);
+                  save(items);
+              }
+
+              private static void remove(List<Item> items, String text) {
+                  for (int i = items.size() - 1; i >= 0; i--) {
+                      if (items.get(i).text.equals(text)) items.remove(i);
+                  }
+              }
+
+              void clear() {
+                  save(new ArrayList<>());
+              }
+          }
+          END_OF_FILE
+      - name: Код - Panels
+        run: |
+          mkdir -p kb/app/java/ru/kruglaya/keyboard
+          cat > kb/app/java/ru/kruglaya/keyboard/Panels.java <<'END_OF_FILE'
+          package ru.kruglaya.keyboard;
+
+          import android.content.Context;
+          import android.content.res.ColorStateList;
+          import android.graphics.Paint;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.widget.AbsListView;
+          import android.widget.BaseAdapter;
+          import android.widget.GridView;
+          import android.widget.LinearLayout;
+          import android.widget.Switch;
+          import android.widget.TextView;
+
+          import java.io.BufferedReader;
+          import java.io.IOException;
+          import java.io.InputStreamReader;
+          import java.nio.charset.StandardCharsets;
+          import java.util.ArrayList;
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          /** Содержимое панелей: сетки, списки, символы и смайлики. */
+          final class Panels {
+              interface Click {
+                  void on(String value);
+              }
+
+              private static Map<String, List<String>> emojiCache;
+
+              static int dp(Context c, float v) {
+                  return Math.round(v * c.getResources().getDisplayMetrics().density);
+              }
+
+              static TextView label(Context c, Theme theme, String text, float sp) {
+                  TextView v = new TextView(c);
+                  v.setText(text);
+                  v.setTextSize(sp);
+                  v.setTextColor(theme.text);
+                  v.setGravity(Gravity.CENTER);
+                  return v;
+              }
+
+              static GridView grid(final Context c, final Theme theme, final List<String> values, int columns,
+                                   final float sp, final int heightDp, final Click click) {
+                  GridView grid = new GridView(c);
+                  grid.setNumColumns(columns);
+                  grid.setAdapter(new BaseAdapter() {
+                      @Override public int getCount() { return values.size(); }
+                      @Override public Object getItem(int i) { return values.get(i); }
+                      @Override public long getItemId(int i) { return i; }
+
+                      @Override
+                      public View getView(int i, View old, ViewGroup parent) {
+                          TextView v = old != null ? (TextView) old : label(c, theme, "", sp);
+                          v.setLayoutParams(new AbsListView.LayoutParams(-1, dp(c, heightDp)));
+                          v.setText(values.get(i));
+                          return v;
+                      }
+                  });
+                  grid.setOnItemClickListener((parent, view, i, id) -> click.on(values.get(i)));
+                  return grid;
+              }
+
+              static Switch toggle(Context c, Theme theme, String text, boolean checked) {
+                  Switch s = new Switch(c);
+                  s.setText(text);
+                  s.setTextSize(16);
+                  s.setTextColor(theme.text);
+                  s.setChecked(checked);
+                  int[][] states = {new int[] {android.R.attr.state_checked}, new int[] {}};
+                  s.setThumbTintList(new ColorStateList(states, new int[] {theme.accent, 0xFF938F99}));
+                  s.setTrackTintList(new ColorStateList(states, new int[] {theme.accent, 0xFF938F99}));
+                  s.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(c, 64)));
+                  return s;
+              }
+
+              private static List<String> visible(List<String> all) {
+                  Paint paint = new Paint();
+                  List<String> result = new ArrayList<>();
+                  for (String s : all) {
+                      if (paint.hasGlyph(s)) result.add(s);
+                  }
+                  return result;
+              }
+
+              private static void ranges(Map<String, List<String>> map, String name, int... bounds) {
+                  List<String> list = new ArrayList<>();
+                  for (int i = 0; i < bounds.length; i += 2) {
+                      for (int cp = bounds[i]; cp <= bounds[i + 1]; cp++) {
+                          if (Character.isDefined(cp) && !Character.isISOControl(cp)) {
+                              list.add(new String(Character.toChars(cp)));
+                          }
+                      }
+                  }
+                  map.put(name, visible(list));
+              }
+
+              static Map<String, List<String>> symbols() {
+                  Map<String, List<String>> map = new LinkedHashMap<>();
+                  ranges(map, "!?#", 0x21, 0x2F, 0x3A, 0x40, 0x5B, 0x60, 0x7B, 0x7E, 0xA1, 0xAC, 0xAE, 0xBF,
+                          0xD7, 0xD7, 0xF7, 0xF7);
+                  ranges(map, "«»—", 0x2010, 0x2027, 0x2030, 0x205E, 0x3001, 0x3011);
+                  ranges(map, "₽€$", 0x24, 0x24, 0xA2, 0xA5, 0x58F, 0x58F, 0x9F3, 0x9F3, 0xE3F, 0xE3F,
+                          0x20A0, 0x20C1, 0xFDFC, 0xFDFC);
+                  ranges(map, "∑√∞", 0x2200, 0x22FF, 0x27C0, 0x27EF);
+                  ranges(map, "←↑→", 0x2190, 0x21FF, 0x27F0, 0x27FF, 0x2B00, 0x2B11);
+                  ranges(map, "½²₃", 0xB2, 0xB3, 0xB9, 0xB9, 0xBC, 0xBE, 0x2070, 0x209C, 0x2150, 0x218B);
+                  ranges(map, "αβΩ", 0x391, 0x3A9, 0x3B1, 0x3C9);
+                  ranges(map, "★♥♫", 0x2600, 0x26FF, 0x2700, 0x27BF);
+                  ranges(map, "■●▲", 0x25A0, 0x25FF, 0x2B12, 0x2B59);
+                  ranges(map, "┌─┐", 0x2500, 0x259F);
+                  ranges(map, "№™℃", 0x2100, 0x214F, 0x2460, 0x24FF);
+                  ranges(map, "⌘⏎", 0x2300, 0x23FF);
+                  ranges(map, "ÆÑß", 0xC0, 0x24F);
+                  return map;
+              }
+
+              /** Полный список смайликов кладётся в APK при сборке. */
+              static Map<String, List<String>> emoji(Context c) {
+                  if (emojiCache != null) return emojiCache;
+                  Map<String, List<String>> map = new LinkedHashMap<>();
+                  Paint paint = new Paint();
+                  try (BufferedReader in = new BufferedReader(new InputStreamReader(
+                          c.getAssets().open("emoji.txt"), StandardCharsets.UTF_8))) {
+                      List<String> group = null;
+                      String line;
+                      while ((line = in.readLine()) != null) {
+                          if (line.startsWith("@")) {
+                              group = new ArrayList<>();
+                              map.put(line.substring(1), group);
+                          } else if (group != null && paint.hasGlyph(line)) {
+                              group.add(line);
+                          }
+                      }
+                  } catch (IOException e) {
+                      List<String> basic = new ArrayList<>();
+                      for (int cp = 0x1F600; cp <= 0x1F64F; cp++) basic.add(new String(Character.toChars(cp)));
+                      map.put("Smileys", visible(basic));
+                  }
+                  emojiCache = map;
+                  return map;
+              }
+          }
+          END_OF_FILE
+      - name: Код - KeyboardService (1)
+        run: |
+          mkdir -p kb/app/java/ru/kruglaya/keyboard
+          cat > kb/app/java/ru/kruglaya/keyboard/KeyboardService.java <<'END_OF_FILE'
+          package ru.kruglaya.keyboard;
+
+          import android.Manifest;
+          import android.content.ClipData;
+          import android.content.ClipDescription;
+          import android.content.ClipboardManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.inputmethodservice.InputMethodService;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.speech.RecognitionListener;
+          import android.speech.RecognizerIntent;
+          import android.speech.SpeechRecognizer;
+          import android.text.InputType;
+          import android.view.Gravity;
+          import android.view.KeyEvent;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.WindowInsets;
+          import android.view.inputmethod.EditorInfo;
+          import android.view.inputmethod.ExtractedText;
+          import android.view.inputmethod.ExtractedTextRequest;
+          import android.view.inputmethod.InputConnection;
+          import android.view.textservice.SentenceSuggestionsInfo;
+          import android.view.textservice.SpellCheckerSession;
+          import android.view.textservice.SuggestionsInfo;
+          import android.view.textservice.TextInfo;
+          import android.view.textservice.TextServicesManager;
+          import android.widget.FrameLayout;
+          import android.widget.HorizontalScrollView;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.Switch;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.util.ArrayList;
+          import java.util.Arrays;
+          import java.util.List;
+          import java.util.Map;
+
+          public class KeyboardService extends InputMethodService
+                  implements KeyboardView.Listener, SpellCheckerSession.SpellCheckerSessionListener {
+
+              private static final String SEPARATORS = " .,!?;:\n";
+
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private SharedPreferences prefs;
+              private ClipStore clips;
+              private ClipboardManager clipboard;
+              private Theme theme;
+              private Languages.Lang lang;
+
+              private KeyboardView keys;
+              private LinearLayout toolbar, panel;
+              private HorizontalScrollView altBar;
+              private LinearLayout altRow;
+              private ImageView micButton, sizeButton;
+              private String openedPanel; // какая панель сейчас открыта
+              private Runnable eraseRepeat;
+
+              private int shift; // 0 - строчные, 1 - одна заглавная, 2 - CapsLock
+              private long lastShiftTap;
+
+              private SpellCheckerSession spell;
+              private String pendingWord, pendingSeparator, correctedWord, originalWord, correctedSeparator;
+              private int sequence;
+
+              private SpeechRecognizer recognizer;
+              private boolean listening;
+              private boolean stopping;        // пользователь нажал «стоп»
+              private boolean useOnDevice;
+              private int voiceSession;        // чтобы не слушать старые ответы
+              private int silentSessions, failures;
+              private String partialText = ""; // слова, которые видны, но ещё не закреплены
+              private String doneText = "";    // уже закреплено в этом сеансе распознавания
+              private int partialTextLength;   // длина незакреплённого текста в поле
+
+              private final ClipboardManager.OnPrimaryClipChangedListener clipListener = () -> readClipboard(true);
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  prefs = getSharedPreferences("settings", MODE_PRIVATE);
+                  clips = new ClipStore(this);
+                  clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                  clipboard.addPrimaryClipChangedListener(clipListener);
+                  lang = Languages.find(prefs.getString("lang", "ru-RU"));
+              }
+
+              @Override
+              public void onDestroy() {
+                  clipboard.removePrimaryClipChangedListener(clipListener);
+                  stopVoice();
+                  closeSpell();
+                  super.onDestroy();
+              }
+
+              @Override
+              public boolean onEvaluateFullscreenMode() {
+                  return false;
+              }
+
+              private int dp(float v) {
+                  return Panels.dp(this, v);
+              }
+
+              private boolean big() {
+                  return prefs.getBoolean("big", false);
+              }
+
+              private void toast(String text) {
+                  Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+              }
+
+              // ---------- Интерфейс ----------
+
+              @Override
+              public View onCreateInputView() {
+                  theme = new Theme(this);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(theme.bg);
+                  if (Build.VERSION.SDK_INT >= 30) {
+                      root.setOnApplyWindowInsetsListener((v, insets) -> {
+                          v.setPadding(0, 0, 0, insets.getInsets(WindowInsets.Type.navigationBars()).bottom);
+                          return insets;
+                      });
+                  }
+
+                  FrameLayout top = new FrameLayout(this);
+                  toolbar = new LinearLayout(this);
+                  toolbar.setGravity(Gravity.CENTER_VERTICAL);
+                  tool(R.drawable.ic_settings, "Настройки", v -> togglePanel("settings", this::showSettings));
+                  tool(R.drawable.ic_globe, "Языки", v -> togglePanel("lang", this::showLanguages));
+                  tool(R.drawable.ic_clipboard, "Буфер обмена", v -> togglePanel("clip", this::showClipboard));
+                  tool(R.drawable.ic_emoji, "Смайлики", v -> togglePanel("emoji", this::showEmoji));
+                  micButton = tool(R.drawable.ic_mic, "Голосовой ввод", v -> toggleVoice());
+                  sizeButton = tool(big() ? R.drawable.ic_size_down : R.drawable.ic_size_up, "Размер букв", v -> toggleSize());
+                  tool(R.drawable.ic_send, "Опубликовать", v -> publish());
+                  top.addView(toolbar, new FrameLayout.LayoutParams(-1, -1));
+
+                  altBar = new HorizontalScrollView(this);
+                  altRow = new LinearLayout(this);
+                  altRow.setGravity(Gravity.CENTER_VERTICAL);
+                  altBar.addView(altRow, new FrameLayout.LayoutParams(-2, -1));
+                  altBar.setVisibility(View.GONE);
+                  top.addView(altBar, new FrameLayout.LayoutParams(-1, -1));
+                  root.addView(top, new LinearLayout.LayoutParams(-1, dp(48)));
+
+                  FrameLayout content = new FrameLayout(this);
+                  keys = new KeyboardView(this, theme, this);
+                  content.addView(keys, new FrameLayout.LayoutParams(-1, -2));
+                  panel = new LinearLayout(this);
+                  panel.setOrientation(LinearLayout.VERTICAL);
+                  panel.setVisibility(View.GONE);
+                  content.addView(panel, new FrameLayout.LayoutParams(-1, 0));
+                  root.addView(content, new LinearLayout.LayoutParams(-1, -2));
+
+                  rebuild();
+                  return root;
+              }
+
+              private ImageView tool(int icon, String description, View.OnClickListener click) {
+                  FrameLayout cell = new FrameLayout(this);
+                  ImageView b = iconButton(icon, theme.func, description, click);
+                  cell.addView(b, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+                  toolbar.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
+                  return b;
+              }
+
+              private ImageView iconButton(int icon, int color, String description, View.OnClickListener click) {
+                  ImageView b = new ImageView(this);
+                  b.setImageResource(icon);
+                  b.setColorFilter(color == theme.accent ? theme.onAccent : theme.text);
+                  b.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                  b.setPadding(dp(9), dp(9), dp(9), dp(9));
+                  b.setBackground(theme.round(color));
+                  b.setContentDescription(description);
+                  b.setOnClickListener(click);
+                  return b;
+              }
+
+              /** Повторное нажатие той же кнопки закрывает панель. */
+              private void togglePanel(String name, Runnable open) {
+                  stopVoice();
+                  if (name.equals(openedPanel)) {
+                      showKeys();
+                  } else {
+                      open.run();
+                      openedPanel = name;
+                  }
+              }
+
+              @Override
+              public boolean onKeyDown(int code, KeyEvent event) {
+                  if (code == KeyEvent.KEYCODE_BACK && openedPanel != null && isInputViewShown()) {
+                      showKeys(); // «Назад» тоже закрывает панель
+                      return true;
+                  }
+                  return super.onKeyDown(code, event);
+              }
+
+              private TextView roundButton(String text, int color, View.OnClickListener click) {
+                  TextView b = Panels.label(this, theme, text, 18);
+                  b.setBackground(theme.round(color));
+                  if (color == theme.accent) b.setTextColor(theme.onAccent);
+                  b.setOnClickListener(click);
+                  return b;
+              }
+
+              private void rebuild() {
+                  if (keys == null) return;
+                  List<List<KeyboardView.Key>> rows = new ArrayList<>();
+                  rows.add(charRow("1234567890", false));
+                  String[] source = shift > 0 && lang.shiftRows != null ? lang.shiftRows : lang.rows;
+                  for (int i = 0; i < source.length; i++) {
+                      List<KeyboardView.Key> row = charRow(source[i], true);
+                      if (i == source.length - 1) {
+                          boolean canShift = lang.hasCase() || lang.shiftRows != null;
+                          if (canShift) {
+                              row.add(0, new KeyboardView.Key(KeyboardView.SHIFT, shift == 2 ? R.drawable.ic_caps : R.drawable.ic_shift, 1));
+                          }
+                          row.add(new KeyboardView.Key(KeyboardView.DELETE, R.drawable.ic_delete, 1));
+                      }
+                      rows.add(row);
+                  }
+                  rows.add(new ArrayList<>(Arrays.asList(
+                          new KeyboardView.Key(KeyboardView.SYMBOLS, R.drawable.ic_symbols, 1.5f),
+                          new KeyboardView.Key(KeyboardView.CHAR, ",", 1),
+                          new KeyboardView.Key(KeyboardView.SPACE, listening ? "Говорите…" : lang.name, 5),
+                          new KeyboardView.Key(KeyboardView.CHAR, ".", 1),
+                          new KeyboardView.Key(KeyboardView.ENTER, R.drawable.ic_enter, 1.5f))));
+                  keys.setRows(rows, big(), shift);
+              }
+
+              private List<KeyboardView.Key> charRow(String chars, boolean letters) {
+                  List<KeyboardView.Key> row = new ArrayList<>();
+                  for (int i = 0; i < chars.length(); i++) {
+                      String s = String.valueOf(chars.charAt(i));
+                      if (letters && shift > 0 && lang.shiftRows == null && lang.hasCase()) {
+                          s = s.toUpperCase(lang.locale());
+                      }
+                      row.add(new KeyboardView.Key(KeyboardView.CHAR, s, 1));
+                  }
+                  return row;
+              }
+
+              private void toggleSize() {
+                  prefs.edit().putBoolean("big", !big()).apply();
+                  sizeButton.setImageResource(big() ? R.drawable.ic_size_down : R.drawable.ic_size_up);
+                  showKeys();
+                  rebuild();
+              }
+
+              // ---------- Жизненный цикл поля ввода ----------
+
+              @Override
+              public void onStartInputView(EditorInfo info, boolean restarting) {
+                  super.onStartInputView(info, restarting);
+                  pendingWord = null;
+                  correctedWord = null;
+                  readClipboard(false);
+                  showKeys();
+                  shift = 0;
+                  autoShift();
+                  rebuild();
+                  openSpell();
+              }
+
+              @Override
+              public void onFinishInputView(boolean finishingInput) {
+                  super.onFinishInputView(finishingInput);
+                  if (keys != null) keys.cancelAll();
+                  pendingWord = null;
+                  correctedWord = null;
+                  stopVoice();
+              }
+
+              @Override
+              public void onUpdateSelection(int oldStart, int oldEnd, int newStart, int newEnd,
+                                            int candidatesStart, int candidatesEnd) {
+                  super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, candidatesStart, candidatesEnd);
+                  if (newStart == 0 && newEnd == 0 && keys != null) {
+                      int old = shift;
+                      autoShift();
+                      if (old != shift) rebuild();
+                  }
+              }
+
+              // ---------- Нажатия ----------
+
+              @Override
+              public void onKey(KeyboardView.Key key) {
+                  hideAlternatives();
+                  if (key.type != KeyboardView.SHIFT) stopVoice();
+                  switch (key.type) {
+                      case KeyboardView.CHAR:
+                          type(key.label);
+                          break;
+                      case KeyboardView.SPACE:
+                          type(" ");
+                          break;
+                      case KeyboardView.DELETE:
+                          delete();
+                          break;
+                      case KeyboardView.SHIFT:
+                          long now = System.currentTimeMillis();
+                          shift = shift == 0 ? 1 : shift == 1 && now - lastShiftTap < 400 ? 2 : 0;
+                          lastShiftTap = now;
+                          rebuild();
+                          break;
+                      case KeyboardView.ENTER:
+                          enter();
+                          break;
+                      case KeyboardView.SYMBOLS:
+                          showSymbols();
+                          openedPanel = "symbols";
+                          break;
+                      default:
+                          break;
+                  }
+              }
+
+              @Override
+              public void onAlternatives(String chars) {
+                  altRow.removeAllViews();
+                  for (int i = 0; i < chars.length(); i++) {
+                      final String s = String.valueOf(chars.charAt(i));
+                      TextView b = roundButton(s, theme.key, v -> {
+                          hideAlternatives();
+                          type(s);
+                      });
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(42), dp(42));
+                      lp.setMargins(dp(3), 0, dp(3), 0);
+                      altRow.addView(b, lp);
+                  }
+                  altRow.addView(iconButton(R.drawable.ic_close, theme.func, "Закрыть", v -> hideAlternatives()),
+                          new LinearLayout.LayoutParams(dp(42), dp(42)));
+                  toolbar.setVisibility(View.INVISIBLE);
+                  altBar.setVisibility(View.VISIBLE);
+                  altBar.scrollTo(0, 0);
+              }
+
+              private void hideAlternatives() {
+                  altBar.setVisibility(View.GONE);
+                  toolbar.setVisibility(View.VISIBLE);
+              }
+
+              private void type(String s) {
+                  InputConnection ic = getCurrentInputConnection();
+                  if (ic == null) return;
+                  correctedWord = null;
+                  String word = null;
+                  if (SEPARATORS.contains(s) && canCorrect()) word = lastWord(ic);
+                  ic.commitText(s, 1);
+                  if (word != null && word.length() > 1 && spell != null) {
+                      pendingWord = word;
+                      pendingSeparator = s;
+                      spell.getSentenceSuggestions(new TextInfo[] {new TextInfo(word, ++sequence, sequence)}, 3);
+                  }
+                  int old = shift;
+                  if (shift == 1) shift = 0;
+                  autoShift();
+                  if (old != shift) rebuild();
+              }
+
+              private void delete() {
+                  InputConnection ic = getCurrentInputConnection();
+                  if (ic == null) return;
+                  pendingWord = null;
+                  if (correctedWord != null) {
+                      // Стереть сразу после T9 = вернуть своё слово
+                      String tail = correctedWord + correctedSeparator;
+                      CharSequence before = ic.getTextBeforeCursor(tail.length(), 0);
+                      correctedWord = null;
+                      if (before != null && tail.contentEquals(before)) {
+                          ic.deleteSurroundingText(tail.length(), 0);
+                          ic.commitText(originalWord + correctedSeparator, 1);
+                          return;
+                      }
+                  }
+                  CharSequence selected = ic.getSelectedText(0);
+                  if (selected != null && selected.length() > 0) {
+                      ic.commitText("", 1);
+                  } else {
+                      sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                  }
+              }
+
+              private void enter() {
+                  InputConnection ic = getCurrentInputConnection();
+                  EditorInfo info = getCurrentInputEditorInfo();
+                  if (ic == null || info == null) return;
+                  int action = info.imeOptions & EditorInfo.IME_MASK_ACTION;
+                  if ((info.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
+                          && action != EditorInfo.IME_ACTION_NONE
+                          && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+                      ic.performEditorAction(action);
+                  } else {
+                      sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+                  }
+              }
+
+              private void insert(String text) {
+                  InputConnection ic = getCurrentInputConnection();
+                  if (ic != null) ic.commitText(text, 1);
+                  correctedWord = null;
+                  pendingWord = null;
+              }
+
+              // ---------- T9 (исправление слов) ----------
+
+              private boolean isPassword() {
+                  EditorInfo info = getCurrentInputEditorInfo();
+                  if (info == null) return false;
+                  int cls = info.inputType & InputType.TYPE_MASK_CLASS;
+                  int var = info.inputType & InputType.TYPE_MASK_VARIATION;
+                  if (cls == InputType.TYPE_CLASS_NUMBER) return var == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+                  return var == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                          || var == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                          || var == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+              }
+
+              private boolean canCorrect() {
+                  EditorInfo info = getCurrentInputEditorInfo();
+                  if (info == null || !prefs.getBoolean("t9", true) || isPassword()) return false;
+                  if ((info.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
+                  if ((info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return false;
+                  int var = info.inputType & InputType.TYPE_MASK_VARIATION;
+                  return var != InputType.TYPE_TEXT_VARIATION_URI
+                          && var != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                          && var != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS;
+              }
+
+              private void autoShift() {
+                  InputConnection ic = getCurrentInputConnection();
+                  EditorInfo info = getCurrentInputEditorInfo();
+          END_OF_FILE
+      - name: Код - KeyboardService (2)
+        run: |
+          mkdir -p kb/app/java/ru/kruglaya/keyboard
+          cat >> kb/app/java/ru/kruglaya/keyboard/KeyboardService.java <<'END_OF_FILE'
+                  if (shift == 2 || ic == null || info == null || !lang.hasCase() || !canCorrect()) return;
+                  shift = ic.getCursorCapsMode(info.inputType) != 0 ? 1 : 0;
+              }
+
+              private String lastWord(InputConnection ic) {
+                  CharSequence before = ic.getTextBeforeCursor(48, 0);
+                  if (before == null) return null;
+                  int start = before.length();
+                  while (start > 0) {
+                      char c = before.charAt(start - 1);
+                      if (!Character.isLetter(c) && c != '\'' && c != '-') break;
+                      start--;
+                  }
+                  return before.subSequence(start, before.length()).toString();
+              }
+
+              private void openSpell() {
+                  closeSpell();
+                  if (!canCorrect()) return;
+                  TextServicesManager manager =
+                          (TextServicesManager) getSystemService(Context.TEXT_SERVICES_MANAGER_SERVICE);
+                  if (manager != null) {
+                      spell = manager.newSpellCheckerSession(null, lang.locale(), this, false);
+                  }
+              }
+
+              private void closeSpell() {
+                  if (spell != null) {
+                      spell.close();
+                      spell = null;
+                  }
+              }
+
+              @Override
+              public void onGetSuggestions(SuggestionsInfo[] results) {
+              }
+
+              @Override
+              public void onGetSentenceSuggestions(SentenceSuggestionsInfo[] results) {
+                  String word = pendingWord;
+                  InputConnection ic = getCurrentInputConnection();
+                  if (word == null || ic == null || results == null || results.length == 0
+                          || results[0] == null || results[0].getSuggestionsCount() == 0) return;
+                  SuggestionsInfo info = results[0].getSuggestionsInfoAt(0);
+                  // Разные проверки орфографии по-разному возвращают метку запроса
+                  if (info.getCookie() != sequence && info.getSequence() != sequence
+                          && info.getSequence() != word.hashCode()) return;
+                  pendingWord = null;
+                  int flags = info.getSuggestionsAttributes();
+                  boolean typo = (flags & SuggestionsInfo.RESULT_ATTR_LOOKS_LIKE_TYPO) != 0;
+                  boolean sure = Build.VERSION.SDK_INT < 31 || (flags & 0x0004) != 0;
+                  if (!typo || !sure || info.getSuggestionsCount() < 1) return;
+                  String fix = info.getSuggestionAt(0);
+                  if (Character.isUpperCase(word.charAt(0)) && !fix.isEmpty()) {
+                      fix = fix.substring(0, 1).toUpperCase(lang.locale()) + fix.substring(1);
+                  }
+                  String tail = word + pendingSeparator;
+                  CharSequence before = ic.getTextBeforeCursor(tail.length(), 0);
+                  if (before == null || !tail.contentEquals(before)) return;
+                  ic.beginBatchEdit();
+                  ic.deleteSurroundingText(tail.length(), 0);
+                  ic.commitText(fix + pendingSeparator, 1);
+                  ic.endBatchEdit();
+                  originalWord = word;
+                  correctedWord = fix;
+                  correctedSeparator = pendingSeparator;
+              }
+
+              // ---------- Панели ----------
+
+              private void showKeys() {
+                  if (panel == null) return;
+                  hideAlternatives();
+                  stopErase();
+                  openedPanel = null;
+                  panel.removeAllViews();
+                  panel.setVisibility(View.GONE);
+                  keys.setVisibility(View.VISIBLE);
+              }
+
+              /** Открывает панель той же высоты, что и клавиатура. */
+              private void openPanel(View body) {
+                  hideAlternatives();
+                  keys.cancelAll();
+                  stopErase();
+                  panel.removeAllViews();
+                  panel.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  LinearLayout bottom = new LinearLayout(this);
+                  bottom.setPadding(dp(6), dp(2), dp(6), dp(4));
+                  bottom.addView(iconButton(R.drawable.ic_keyboard, theme.accent, "Буквы", v -> showKeys()),
+                          new LinearLayout.LayoutParams(dp(76), dp(40)));
+                  LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(0, dp(40), 1);
+                  space.setMargins(dp(8), 0, dp(8), 0);
+                  bottom.addView(iconButton(R.drawable.ic_space, theme.key, "Пробел", v -> insert(" ")), space);
+                  ImageView erase = iconButton(R.drawable.ic_delete, theme.func, "Стереть", v -> delete());
+                  eraseRepeat = new Runnable() {
+                      @Override
+                      public void run() {
+                          delete();
+                          handler.postDelayed(this, 55);
+                      }
+                  };
+                  erase.setOnTouchListener((v, e) -> {
+                      int a = e.getActionMasked();
+                      if (a == MotionEvent.ACTION_DOWN) {
+                          stopErase();
+                          handler.postDelayed(eraseRepeat, 400);
+                      } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                          stopErase();
+                      }
+                      return false;
+                  });
+                  bottom.addView(erase, new LinearLayout.LayoutParams(dp(60), dp(40)));
+                  panel.addView(bottom, new LinearLayout.LayoutParams(-1, -2));
+
+                  panel.getLayoutParams().height = keys.desiredHeight();
+                  keys.setVisibility(View.INVISIBLE);
+                  panel.setVisibility(View.VISIBLE);
+                  panel.requestLayout();
+              }
+
+              private void stopErase() {
+                  if (eraseRepeat != null) handler.removeCallbacks(eraseRepeat);
+              }
+
+              private void showLanguages() {
+                  List<String> names = new ArrayList<>();
+                  for (Languages.Lang l : Languages.ALL) names.add(l.name);
+                  openPanel(Panels.grid(this, theme, names, 2, 17, 46, name -> {
+                      for (Languages.Lang l : Languages.ALL) {
+                          if (l.name.equals(name)) lang = l;
+                      }
+                      prefs.edit().putString("lang", lang.tag).apply();
+                      shift = 0;
+                      autoShift();
+                      openSpell();
+                      showKeys();
+                      rebuild();
+                  }));
+              }
+
+              private void showTabs(Map<String, List<String>> groups, List<String> icons, int selected,
+                                    float sp, boolean emoji) {
+                  List<String> names = new ArrayList<>(groups.keySet());
+                  LinearLayout body = new LinearLayout(this);
+                  body.setOrientation(LinearLayout.VERTICAL);
+                  HorizontalScrollView scroll = new HorizontalScrollView(this);
+                  LinearLayout tabs = new LinearLayout(this);
+                  View current = null;
+                  for (int i = 0; i < names.size(); i++) {
+                      final int index = i;
+                      int color = i == selected ? theme.accent : theme.func;
+                      View.OnClickListener open = v -> {
+                          showTabs(groups, icons, index, sp, emoji);
+                          openedPanel = emoji ? "emoji" : "symbols";
+                      };
+                      View tab;
+                      if (icons.get(i).equals("recent")) {
+                          tab = iconButton(R.drawable.ic_recent, color, "Недавние", open);
+                      } else {
+                          TextView text = roundButton(icons.get(i), color, open);
+                          text.setMinWidth(dp(44));
+                          tab = text;
+                      }
+                      if (!icons.get(i).equals("recent")) tab.setPadding(dp(8), 0, dp(8), 0);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                                  icons.get(i).equals("recent") ? dp(44) : -2, dp(38));
+                      lp.setMargins(dp(3), dp(2), dp(3), dp(2));
+                      tabs.addView(tab, lp);
+                      if (i == selected) current = tab;
+                  }
+                  scroll.addView(tabs);
+                  body.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+                  body.addView(Panels.grid(this, theme, groups.get(names.get(selected)), 8, sp, 44, value -> {
+                      insert(value);
+                      if (emoji) remember(value);
+                  }), new LinearLayout.LayoutParams(-1, 0, 1));
+                  openPanel(body);
+                  final View target = current;
+                  if (target != null) scroll.post(() -> scroll.scrollTo(target.getLeft() - dp(60), 0));
+              }
+
+              private void showSymbols() {
+                  Map<String, List<String>> groups = Panels.symbols();
+                  showTabs(groups, new ArrayList<>(groups.keySet()), 0, 22, false);
+              }
+
+              private void showEmoji() {
+                  Map<String, List<String>> groups = new java.util.LinkedHashMap<>();
+                  List<String> recent = new ArrayList<>();
+                  for (String s : prefs.getString("recent", "").split("\n")) {
+                      if (!s.isEmpty()) recent.add(s);
+                  }
+                  groups.put("recent", recent);
+                  groups.putAll(Panels.emoji(this));
+                  List<String> icons = new ArrayList<>();
+                  for (Map.Entry<String, List<String>> e : groups.entrySet()) {
+                      icons.add(e.getKey().equals("recent") ? "recent"
+                              : e.getValue().isEmpty() ? "·" : e.getValue().get(0));
+                  }
+                  showTabs(groups, icons, recent.isEmpty() && groups.size() > 1 ? 1 : 0, 25, true);
+              }
+
+              private void remember(String value) {
+                  List<String> recent = new ArrayList<>(Arrays.asList(prefs.getString("recent", "").split("\n")));
+                  recent.remove("");
+                  recent.remove(value);
+                  recent.add(0, value);
+                  while (recent.size() > 40) recent.remove(recent.size() - 1);
+                  prefs.edit().putString("recent", String.join("\n", recent)).apply();
+              }
+
+              private void showClipboard() {
+                  readClipboard(false);
+                  ScrollView scroll = new ScrollView(this);
+                  LinearLayout list = new LinearLayout(this);
+                  list.setOrientation(LinearLayout.VERTICAL);
+                  list.setPadding(dp(8), 0, dp(8), 0);
+                  List<ClipStore.Item> items = clips.load();
+                  TextView hint = Panels.label(this, theme, items.isEmpty()
+                          ? "Здесь появится скопированный текст. Хранится 3 дня."
+                          : "Нажмите — вставить, удерживайте — удалить. Хранится 3 дня.", 13);
+                  list.addView(hint, new LinearLayout.LayoutParams(-1, dp(34)));
+                  for (ClipStore.Item item : items) {
+                      TextView row = Panels.label(this, theme, item.text, 15);
+                      row.setMaxLines(2);
+                      row.setGravity(Gravity.CENTER_VERTICAL);
+                      row.setPadding(dp(18), dp(8), dp(18), dp(8));
+                      row.setBackground(theme.round(theme.key));
+                      row.setOnClickListener(v -> insert(item.text));
+                      row.setOnLongClickListener(v -> {
+                          clips.delete(item.text);
+                          showClipboard();
+                          openedPanel = "clip";
+                          return true;
+                      });
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                      lp.setMargins(0, dp(3), 0, dp(3));
+                      list.addView(row, lp);
+                  }
+                  if (!items.isEmpty()) {
+                      list.addView(roundButton("Очистить всё", theme.func, v -> {
+                          clips.clear();
+                          showClipboard();
+                          openedPanel = "clip";
+                      }), new LinearLayout.LayoutParams(-1, dp(42)));
+                  }
+                  scroll.addView(list);
+                  openPanel(scroll);
+              }
+
+              private void readClipboard(boolean fresh) {
+                  try {
+                      ClipData data = clipboard.getPrimaryClip();
+                      if (data == null || data.getItemCount() == 0) return;
+                      ClipDescription description = data.getDescription();
+                      if (description != null && description.getExtras() != null
+                              && description.getExtras().getBoolean("android.content.extra.IS_SENSITIVE")) {
+                          return; // пароли не сохраняем
+                      }
+                      CharSequence text = data.getItemAt(0).getText();
+                      if (text != null) clips.add(text.toString(), fresh);
+                  } catch (SecurityException ignored) {
+                      // Android не дал доступ, пока клавиатура не активна
+                  }
+              }
+
+              private void showSettings() {
+                  LinearLayout body = new LinearLayout(this);
+                  body.setOrientation(LinearLayout.VERTICAL);
+                  body.setPadding(dp(20), dp(10), dp(20), 0);
+                  Switch letters = Panels.toggle(this, theme, "T9 для букв (исправлять слова)",
+                          prefs.getBoolean("t9", true));
+                  letters.setOnCheckedChangeListener((v, on) -> {
+                      prefs.edit().putBoolean("t9", on).apply();
+                      shift = 0;
+                      openSpell();
+                      rebuild();
+                  });
+                  Switch voice = Panels.toggle(this, theme, "T9 для голоса (править текст)",
+                          prefs.getBoolean("voiceT9", true));
+                  voice.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean("voiceT9", on).apply());
+                  body.addView(letters);
+                  body.addView(voice);
+                  openPanel(body);
+              }
+
+              // ---------- Опубликовать ----------
+
+              private void publish() {
+                  InputConnection ic = getCurrentInputConnection();
+                  if (ic == null || isPassword()) return;
+                  ExtractedText extracted = ic.getExtractedText(new ExtractedTextRequest(), 0);
+                  CharSequence text = extracted == null ? null : extracted.text;
+                  if (text == null || text.toString().trim().isEmpty()) {
+                      toast("Сначала напишите слово");
+                      return;
+                  }
+                  Intent send = new Intent(Intent.ACTION_SEND);
+                  send.setType("text/plain");
+                  send.putExtra(Intent.EXTRA_TEXT, text.toString());
+                  Intent chooser = Intent.createChooser(send, "Опубликовать");
+                  chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  startActivity(chooser);
+              }
+
+          END_OF_FILE
+      - name: Код - KeyboardService (3) голос
+        run: |
+          cat >> kb/app/java/ru/kruglaya/keyboard/KeyboardService.java <<'END_OF_FILE'
+              // ---------- Голосовой ввод ----------
+
+              private void toggleVoice() {
+                  showKeys();
+                  if (listening) {
+                      stopping = true;
+                      if (recognizer != null) recognizer.stopListening();
+                      final int session = voiceSession;
+                      handler.postDelayed(() -> {
+                          if (session == voiceSession && stopping) stopVoice();
+                      }, 1500);
+                      return;
+                  }
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      toast("Разрешите микрофон в приложении клавиатуры");
+                      startActivity(new Intent(this, SetupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                      return;
+                  }
+                  useOnDevice = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this);
+                  stopping = false;
+                  silentSessions = 0;
+                  failures = 0;
+                  if (!createRecognizer()) return;
+                  setListening(true);
+                  listen();
+              }
+
+              private boolean createRecognizer() {
+                  if (recognizer != null) recognizer.destroy();
+                  recognizer = null;
+                  if (useOnDevice && Build.VERSION.SDK_INT >= 31) {
+                      recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+                  } else if (SpeechRecognizer.isRecognitionAvailable(this)) {
+                      recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+                  } else {
+                      toast("На телефоне нет службы распознавания речи");
+                      return false;
+                  }
+                  return true;
+              }
+
+              /** Один сеанс распознавания. После него сразу начинается следующий, пока не нажат «стоп». */
+              private void listen() {
+                  if (recognizer == null) return;
+                  final int session = ++voiceSession;
+                  partialText = "";
+                  doneText = "";
+                  recognizer.setRecognitionListener(new RecognitionListener() {
+                      @Override public void onReadyForSpeech(Bundle params) { }
+                      @Override public void onBeginningOfSpeech() { }
+                      @Override public void onRmsChanged(float rmsdB) { }
+                      @Override public void onBufferReceived(byte[] buffer) { }
+                      @Override public void onEndOfSpeech() { }
+                      @Override public void onEvent(int type, Bundle params) { }
+
+                      @Override
+                      public void onPartialResults(Bundle partial) {
+                          if (session == voiceSession) showPartial(best(partial));
+                      }
+
+                      // Android 13+: длинная речь приходит кусками без перерыва в записи
+                      @Override
+                      public void onSegmentResults(Bundle segment) {
+                          if (session != voiceSession) return;
+                          commitVoice(best(segment));
+                          doneText = "";
+                          silentSessions = 0;
+                      }
+
+                      @Override
+                      public void onEndOfSegmentedSession() {
+                          if (session != voiceSession) return;
+                          commitVoice("");
+                          next();
+                      }
+
+                      @Override
+                      public void onResults(Bundle results) {
+                          if (session != voiceSession) return;
+                          String text = best(results);
+                          if (text.isEmpty() && partialText.isEmpty()) silentSessions++;
+                          else silentSessions = 0;
+                          failures = 0;
+                          commitVoice(text);
+                          next();
+                      }
+
+                      @Override
+                      public void onError(int error) {
+                          if (session != voiceSession) return;
+                          boolean heard = !partialText.isEmpty();
+                          commitVoice(""); // услышанные слова не пропадают
+                          if (stopping) {
+                              stopVoice();
+                          } else if (useOnDevice && (error == 12 || error == 13)) {
+                              // у встроенного распознавателя нет этого языка
+                              useOnDevice = false;
+                              restartLater();
+                          } else if (error == SpeechRecognizer.ERROR_NO_MATCH
+                                  || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                              silentSessions = heard ? 0 : silentSessions + 1;
+                              next();
+                          } else if ((error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                                  || error == SpeechRecognizer.ERROR_CLIENT) && ++failures <= 3) {
+                              restartLater();
+                          } else {
+                              stopVoice();
+                              toast("Голос не сработал (код " + error
+                                      + "). Скачайте офлайн-язык в настройках голосового ввода телефона.");
+                          }
+                      }
+                  });
+                  Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                          RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang.tag);
+                  intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                  intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+                  intent.putExtra("android.speech.extra.MASK_OFFENSIVE_WORDS", false);
+                  intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000);
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,
+                              RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS);
+                  }
+                  recognizer.startListening(intent);
+              }
+
+              private void next() {
+                  // примерно 6 пустых сеансов подряд — выключаем микрофон сами
+                  if (stopping || silentSessions >= 6) stopVoice();
+                  else listen();
+              }
+
+              private void restartLater() {
+                  final int session = ++voiceSession;
+                  handler.postDelayed(() -> {
+                      if (session != voiceSession || !listening) return;
+                      if (createRecognizer()) listen();
+                      else stopVoice();
+                  }, 150);
+              }
+
+              private String best(Bundle bundle) {
+                  if (bundle == null) return "";
+                  ArrayList<String> list = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                  if (list == null || list.isEmpty() || list.get(0) == null) return "";
+                  // убираем точки, но не внутри чисел вроде 3.5
+                  return list.get(0).replaceAll("(?<!\\d)[.。…]|[.。…](?!\\d)", "").trim();
+              }
+
+              /** Убирает из ответа то, что уже вставлено. */
+              private String rest(String text) {
+                  if (!doneText.isEmpty() && text.toLowerCase().startsWith(doneText.toLowerCase())) {
+                      return text.substring(doneText.length()).trim();
+                  }
+                  return text;
+              }
+
+              /** Слова появляются в поле сразу, пока вы говорите. */
+              private void showPartial(String text) {
+                  String fresh = rest(text);
+                  InputConnection ic = getCurrentInputConnection();
+                  if (ic == null || fresh.isEmpty()) return;
+                  // Некоторые телефоны после паузы начинают фразу заново — закрепляем прежнюю
+                  if (fresh.length() * 2 < partialText.length()) {
+                      ic.finishComposingText();
+                      doneText = (doneText + " " + partialText).trim();
+                      partialText = "";
+                      partialTextLength = 0;
+                      fresh = rest(text);
+                      if (fresh.isEmpty()) return;
+                  }
+                  ic.setComposingText(format(ic, fresh), 1);
+                  partialText = fresh;
+              }
+
+              private void commitVoice(String text) {
+                  InputConnection ic = getCurrentInputConnection();
+                  String fresh = rest(text);
+                  if (ic != null) {
+                      if (!fresh.isEmpty()) ic.commitText(format(ic, fresh), 1);
+                      else ic.finishComposingText();
+                  }
+                  doneText = "";
+                  partialText = "";
+                  partialTextLength = 0;
+                  correctedWord = null;
+                  pendingWord = null;
+              }
+
+              /** Пробел перед словами и большая буква в начале. */
+              private String format(InputConnection ic, String text) {
+                  // текст до курсора без ещё не закреплённых слов
+                  CharSequence before = ic.getTextBeforeCursor(partialTextLength + 3, 0);
+                  String previous = before == null ? "" : before.toString();
+                  previous = previous.substring(0, Math.max(0, previous.length() - partialTextLength));
+                  if (prefs.getBoolean("voiceT9", true)) {
+                      String trimmed = previous.trim();
+                      if (trimmed.isEmpty() || ".!?".indexOf(trimmed.charAt(trimmed.length() - 1)) >= 0) {
+                          text = text.substring(0, 1).toUpperCase(lang.locale()) + text.substring(1);
+                      }
+                  }
+                  if (!previous.isEmpty() && !Character.isWhitespace(previous.charAt(previous.length() - 1))) {
+                      text = " " + text;
+                  }
+                  partialTextLength = text.length();
+                  return text;
+              }
+
+              private void setListening(boolean value) {
+                  listening = value;
+                  if (micButton != null) {
+                      micButton.setImageResource(value ? R.drawable.ic_stop : R.drawable.ic_mic);
+                      micButton.setColorFilter(value ? theme.onAccent : theme.text);
+                      micButton.setBackground(theme.round(value ? theme.accent : theme.func));
+                  }
+                  rebuild();
+              }
+
+              private void stopVoice() {
+                  voiceSession++;
+                  if (partialTextLength > 0) {
+                      InputConnection ic = getCurrentInputConnection();
+                      if (ic != null) ic.finishComposingText();
+                  }
+                  partialTextLength = 0;
+                  partialText = "";
+                  doneText = "";
+                  stopping = false;
+                  if (recognizer != null) {
+                      recognizer.destroy();
+                      recognizer = null;
+                  }
+                  if (listening) setListening(false);
+              }
+          }
+          END_OF_FILE
+      - name: Код - SetupActivity
+        run: |
+          mkdir -p kb/app/java/ru/kruglaya/keyboard
+          cat > kb/app/java/ru/kruglaya/keyboard/SetupActivity.java <<'END_OF_FILE'
+          package ru.kruglaya.keyboard;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.inputmethod.InputMethodManager;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          public class SetupActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  Theme theme = new Theme(this);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setFitsSystemWindows(true);
+                  root.setBackgroundColor(theme.bg);
+
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  int pad = Panels.dp(this, 24);
+                  box.setPadding(pad, pad, pad, pad);
+                  root.addView(box);
+
+                  box.addView(Panels.label(this, theme, "Круглая клавиатура", 24));
+                  button(box, theme, R.drawable.ic_keyboard, "1. Включить клавиатуру",
+                          v -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
+                  button(box, theme, R.drawable.ic_globe, "2. Выбрать клавиатуру", v -> {
+                      InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                      imm.showInputMethodPicker();
+                  });
+                  button(box, theme, R.drawable.ic_mic, "3. Разрешить микрофон",
+                          v -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1));
+
+                  EditText test = new EditText(this);
+                  test.setHint("Проверьте клавиатуру здесь");
+                  test.setTextColor(theme.text);
+                  test.setHintTextColor(0xFF938F99);
+                  box.addView(test, new LinearLayout.LayoutParams(-1, -2));
+                  setContentView(root);
+              }
+
+              private void button(LinearLayout box, Theme theme, int icon, String text, View.OnClickListener click) {
+                  TextView b = Panels.label(this, theme, text, 17);
+                  b.setGravity(Gravity.CENTER);
+                  b.setTextColor(theme.onAccent);
+                  b.setBackground(theme.round(theme.accent));
+              android.graphics.drawable.Drawable d = getDrawable(icon).mutate();
+              d.setTint(theme.onAccent);
+              b.setCompoundDrawablesWithIntrinsicBounds(d, null, null, null);
+              b.setPadding(Panels.dp(this, 20), 0, Panels.dp(this, 20), 0);
+              b.setOnClickListener(click);
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Panels.dp(this, 52));
+                  lp.setMargins(0, Panels.dp(this, 14), 0, 0);
+                  box.addView(b, lp);
+              }
+          }
+          END_OF_FILE
+      - name: Скрипт смайликов
+        run: |
+          mkdir -p kb/.
+          cat > kb/gen_emoji.py <<'END_OF_FILE'
+          import os
+
+          os.makedirs("app/assets", exist_ok=True)
+          count = 0
+          with open("emoji-test.txt", encoding="utf-8") as src, open("app/assets/emoji.txt", "w", encoding="utf-8") as out:
+              for line in src:
+                  if line.startswith("# group:"):
+                      name = line.split(":", 1)[1].strip()
+                      if name != "Component":
+                          out.write("@" + name + "\n")
+                  elif "; fully-qualified" in line:
+                      codes = line.split(";")[0].split()
+                      out.write("".join(chr(int(c, 16)) for c in codes) + "\n")
+                      count += 1
+          print("Emoji:", count)
+          if count < 3000:
+              raise SystemExit("emoji list is incomplete")
+          END_OF_FILE
+
+      - name: Список всех смайликов
+        working-directory: kb
+        run: |
+          curl -fsSL --retry 3 -o emoji-test.txt https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt \
+            || curl -fsSL --retry 3 -o emoji-test.txt https://www.unicode.org/Public/emoji/latest/emoji-test.txt \
+            || { sudo apt-get update && sudo apt-get install -y unicode-data && cp /usr/share/unicode/emoji/emoji-test.txt . ; }
+          python3 gen_emoji.py
+
+      - name: Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+
+      - name: Сборка APK
+        working-directory: kb
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p build/classes build/dex build/gen
+
+          "$BT/aapt2" compile --dir app/res -o build/res.zip
+          "$BT/aapt2" link -o build/unsigned.apk -I "$JAR" \
+            --manifest app/AndroidManifest.xml -A app/assets \
+            --min-sdk-version 26 --target-sdk-version 35 \
+            --version-code "$GITHUB_RUN_NUMBER" --version-name "1.$GITHUB_RUN_NUMBER" \
+            --java build/gen \
+            build/res.zip
+
+          javac -encoding UTF-8 --release 11 -classpath "$JAR" -d build/classes app/java/ru/kruglaya/keyboard/*.java build/gen/ru/kruglaya/keyboard/R.java
+          "$BT/d8" --release --min-api 26 --lib "$JAR" --output build/dex $(find build/classes -name '*.class')
+          (cd build/dex && zip -q ../unsigned.apk classes.dex)
+
+          "$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
+          keytool -genkeypair -keystore build/debug.jks -storepass android -keypass android \
+            -alias key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Keyboard"
+          "$BT/apksigner" sign --ks build/debug.jks --ks-pass pass:android --key-pass pass:android \
+            --out keyboard.apk build/aligned.apk
+          "$BT/apksigner" verify keyboard.apk
+
+      - name: Скачать APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: keyboard-apk
+          path: kb/keyboard.apk
+          if-no-files-found: error
